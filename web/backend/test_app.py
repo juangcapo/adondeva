@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 # Log to a throwaway database, and turn the admin page on with a known password.
 os.environ["USO_DB"] = os.path.join(tempfile.mkdtemp(), "uso.db")
+os.environ["CONTENIDO_DB"] = os.path.join(tempfile.mkdtemp(), "contenido.db")
 os.environ["ADMIN_PASSWORD"] = "secreta"
 
 from web.backend import uso  # noqa: E402
@@ -209,3 +210,138 @@ def test_admin_stats_survive_non_finite_amounts():
     client.get("/api/tax/sueldo", params={"monto": "1e309"})
     uso.flush()
     assert client.get("/api/admin/stats", auth=ADMIN).status_code == 200
+
+
+LINK = {"tipo": "link", "titulo": "El gasto en seguridad creció", "medio": "La Diaria", "fecha": "2026-11-01",
+        "url": "https://ladiaria.com.uy/nota", "resumen": "Resumen propio de la nota sobre seguridad.",
+        "cita": "Una frase corta", "seccion": "gasto"}
+PROPIA = {"tipo": "propia", "titulo": "Cuánto costó la visita", "fecha": "2026-11-05",
+          "resumen": "Lo que sabemos del gasto público.", "cuerpo": "## Resumen\n\nTexto de la nota."}
+
+
+def test_noticias_crud_and_drafts():
+    r = client.post("/api/admin/noticias", json=LINK, auth=ADMIN)
+    assert r.status_code == 201, r.text
+    link = r.json()
+    assert link["slug"] is None and link["cuerpo"] is None
+    propia = client.post("/api/admin/noticias", json={**PROPIA, "publicada": False}, auth=ADMIN).json()
+    assert propia["slug"] == "cuanto-costo-la-visita"
+
+    publicas = get("/api/noticias")
+    assert [n["id"] for n in publicas] == [link["id"]]  # drafts stay hidden
+    assert "cuerpo" not in publicas[0]
+    assert client.get("/api/noticias/cuanto-costo-la-visita").status_code == 404
+
+    r = client.put(f"/api/admin/noticias/{propia['id']}", json={**PROPIA, "titulo": "Otro título"}, auth=ADMIN)
+    assert r.json()["slug"] == "cuanto-costo-la-visita"  # the address survives a new title
+    assert get("/api/noticias/cuanto-costo-la-visita")["cuerpo"].startswith("## Resumen")
+    assert [n["id"] for n in get("/api/noticias")] == [propia["id"], link["id"]]  # newest first
+
+    assert client.delete(f"/api/admin/noticias/{link['id']}", auth=ADMIN).status_code == 204
+    assert client.delete(f"/api/admin/noticias/{link['id']}", auth=ADMIN).status_code == 404
+    assert client.put("/api/admin/noticias/99999", json=LINK, auth=ADMIN).status_code == 404
+
+
+def test_noticias_validation():
+    for bad in [
+        {**LINK, "url": "javascript:alert(1)"},
+        {**LINK, "url": ""},
+        {**LINK, "medio": " "},
+        {**LINK, "seccion": "otra"},
+        {**LINK, "resumen": "corto"},
+        {**PROPIA, "cuerpo": ""},
+        {**LINK, "tipo": "otro"},
+    ]:
+        assert client.post("/api/admin/noticias", json=bad, auth=ADMIN).status_code == 422, bad
+
+
+def test_noticias_admin_needs_password_and_same_origin():
+    assert client.post("/api/admin/noticias", json=LINK).status_code == 401
+    assert client.get("/api/admin/noticias").status_code == 401
+    evil = {"Origin": "https://evil.example"}
+    assert client.post("/api/admin/noticias", json=LINK, auth=ADMIN, headers=evil).status_code == 403
+    assert client.delete("/api/admin/noticias/1", auth=ADMIN, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    ok = {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"}
+    assert client.post("/api/admin/noticias", json=LINK, auth=ADMIN, headers=ok).status_code == 201
+
+
+def test_donar_and_noticia_events_are_logged():
+    n = client.post("/api/admin/noticias", json=LINK, auth=ADMIN).json()
+    assert client.post("/api/hit", json={"tipo": "evento", "ruta": "donar", "datos": {}}).status_code == 204
+    assert client.post("/api/hit", json={"tipo": "evento", "ruta": "noticia-abrir", "datos": {"id": n["id"]}}).status_code == 204
+    assert client.post("/api/hit", json={"tipo": "evento", "ruta": "noticia-abrir", "datos": {"id": 99999}}).status_code == 422
+
+
+CASO = {"titulo": "Visita del Papa", "fecha": "2026-11-06", "resumen": "Lo que gastó el Estado en la visita.",
+        "items": [
+            {"concepto": "Escenario", "organismo": "Intendencia", "monto": 1000, "moneda": "UYU", "estado": "confirmado",
+             "fuente": "Compra 1/2026", "fuente_url": "https://www.comprasestatales.gub.uy/x"},
+            {"concepto": "Vallas", "organismo": "Intendencia", "monto": 500, "moneda": "UYU", "estado": "confirmado",
+             "fuente_url": "https://www.comprasestatales.gub.uy/y"},
+            {"concepto": "Vuelos", "organismo": "Fuerza Aérea", "monto": 10, "moneda": "USD", "estado": "estimado",
+             "fuente_url": "https://example.com/z"},
+            {"concepto": "Policía", "organismo": "Ministerio del Interior", "monto": 999, "estado": "pedido"},
+        ]}
+
+
+def test_gastos_crud_and_totals():
+    c = client.post("/api/admin/gastos-recientes", json=CASO, auth=ADMIN)
+    assert c.status_code == 201, c.text
+    c = c.json()
+    assert c["slug"] == "visita-del-papa"
+    assert c["totales"] == {"confirmado": {"UYU": 1500}, "estimado": {"USD": 10}, "pendientes": 1}
+    assert c["items"][3]["monto"] is None  # no figure without a source
+    assert "items" not in get("/api/gastos-recientes")[0]
+    assert [i["concepto"] for i in get("/api/gastos-recientes/visita-del-papa")["items"]] == ["Escenario", "Vallas", "Vuelos", "Policía"]
+
+    r = client.put(f"/api/admin/gastos-recientes/{c['id']}", json={**CASO, "titulo": "Otro", "items": CASO["items"][:1],
+                                                          "publicado": False}, auth=ADMIN)
+    assert r.json()["slug"] == "visita-del-papa" and len(r.json()["items"]) == 1
+    assert client.get("/api/gastos-recientes/visita-del-papa").status_code == 404  # draft
+    assert client.delete(f"/api/admin/gastos-recientes/{c['id']}", auth=ADMIN).status_code == 204
+    assert client.get("/api/admin/gastos-recientes", auth=ADMIN).json() == []
+
+
+def test_gastos_validation_and_auth():
+    item = CASO["items"][0]
+    for bad in [
+        {**CASO, "items": [{**item, "monto": None}]},
+        {**CASO, "items": [{**item, "fuente_url": None}]},
+        {**CASO, "items": [{**item, "fuente_url": "javascript:x"}]},
+        {**CASO, "items": [{**item, "monto": -1}]},
+        {**CASO, "items": [{**item, "moneda": "EUR"}]},
+        {**CASO, "items": [{**item, "estado": "inventado"}]},
+    ]:
+        assert client.post("/api/admin/gastos-recientes", json=bad, auth=ADMIN).status_code == 422, bad
+    assert client.post("/api/admin/gastos-recientes", json=CASO).status_code == 401
+    assert client.post("/api/admin/gastos-recientes", json=CASO, auth=ADMIN, headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_gastos_list_has_what_to_filter_by():
+    item = {**CASO["items"][0], "organismo": "Dirección General de Secretaría", "inciso": "Ministerio de Salud Pública",
+            "tipo_contratacion": "Compra Directa"}
+    c = client.post("/api/admin/gastos-recientes", json={**CASO, "items": [item, item, {**item, "inciso": " "}]}, auth=ADMIN).json()
+    try:
+        [listed] = get("/api/gastos-recientes")
+        assert listed["filtros"] == [
+            {"inciso": "Ministerio de Salud Pública", "organismo": "Dirección General de Secretaría", "tipo_contratacion": "Compra Directa"},
+            {"inciso": None, "organismo": "Dirección General de Secretaría", "tipo_contratacion": "Compra Directa"}]
+    finally:
+        client.delete(f"/api/admin/gastos-recientes/{c['id']}", auth=ADMIN)
+
+
+def test_gastos_adds_new_item_columns_to_an_old_database():
+    import sqlite3
+    from web.backend import gastos, noticias
+    old = noticias.DB
+    path = os.path.join(tempfile.mkdtemp(), "viejo.db")
+    con = sqlite3.connect(path)
+    con.executescript(gastos.SCHEMA.replace("  inciso TEXT,", "").replace("  tipo_contratacion TEXT,", ""))
+    con.close()
+    noticias.DB = type(old)(path)
+    try:
+        with gastos.connect() as con:
+            cols = {r["name"] for r in con.execute("PRAGMA table_info(gastos_items)")}
+        assert {"inciso", "tipo_contratacion"} <= cols
+    finally:
+        noticias.DB = old
