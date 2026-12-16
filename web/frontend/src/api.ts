@@ -168,7 +168,8 @@ export async function sendJson<T>(method: 'POST' | 'PUT' | 'DELETE', url: string
 }
 
 export type GastoEstado = 'confirmado' | 'estimado' | 'sin_datos' | 'pedido'
-export type Moneda = 'UYU' | 'USD'
+export const MONEDAS = { UYU: 'Pesos', USD: 'Dólares', EUR: 'Euros', JPY: 'Yenes', CNY: 'Yuanes' } as const
+export type Moneda = keyof typeof MONEDAS
 
 export type GastoItem = {
   id?: number

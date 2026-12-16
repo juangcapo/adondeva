@@ -3,7 +3,7 @@
 Every amount must trace back to a document (a purchase on comprasestatales, a resolution, an answer to an
 access-to-information request). Items without a confirmed figure stay on the list with their status
 ("sin datos", "pedido en trámite") instead of an estimate of ours, so the page shows what is known and what is not.
-Totals only add confirmed amounts, per currency: pesos and dollars are never converted into each other.
+Totals only add confirmed amounts, per currency: currencies are never converted into each other.
 
 Stored in the same SQLite file as the news board (CONTENIDO_DB, see noticias.py).
 """
@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import noticias
 
+MONEDAS = ("UYU", "USD", "EUR", "JPY", "CNY")
 ESTADOS = ("confirmado", "estimado", "sin_datos", "pedido")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS gastos_casos (
@@ -36,7 +37,7 @@ CREATE TABLE IF NOT EXISTS gastos_items (
   inciso TEXT,                      -- the organismo contratante, as ARCE lists it: "Ministerio de Salud Pública"
   tipo_contratacion TEXT,           -- as ARCE names it: "Compra Directa", "Licitación Pública"...
   monto REAL,                       -- NULL when unknown
-  moneda TEXT NOT NULL,             -- UYU | USD
+  moneda TEXT NOT NULL,             -- one of MONEDAS
   estado TEXT NOT NULL,             -- confirmado | estimado (by the source, never ours) | sin_datos | pedido
   fuente TEXT,                      -- what the source is: "Compra directa 123/2026", "Resolución ..."
   fuente_url TEXT,
@@ -68,7 +69,7 @@ class Item(BaseModel):
     inciso: str | None = Field(None, max_length=150)
     tipo_contratacion: str | None = Field(None, max_length=100)
     monto: float | None = Field(None, ge=0, allow_inf_nan=False)
-    moneda: Literal["UYU", "USD"] = "UYU"
+    moneda: Literal[MONEDAS] = "UYU"  # type: ignore[valid-type]
     estado: Literal[ESTADOS]  # type: ignore[valid-type]
     fuente: str | None = Field(None, max_length=200)
     fuente_url: str | None = Field(None, max_length=1000)
