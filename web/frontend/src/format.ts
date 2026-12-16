@@ -1,3 +1,5 @@
+import type { Moneda } from './api.ts'
+
 const LOCALE = 'es-UY'
 
 const number = (digits: number) =>
@@ -25,5 +27,8 @@ export function pesos(x: number) {
 /** Short form for chart axes. */
 export const axisBillions = (x: number) => `${fmt(x / 1e9)}`
 
-/** An amount with its currency: "$ 1.234.567" or "US$ 2.700.000". */
-export const money = (x: number, moneda: 'UYU' | 'USD') => `${moneda === 'USD' ? 'US$' : '$'} ${fmt(x)}`
+// Yen and yuan share the ¥ sign, so each carries its country.
+const SIMBOLOS: Record<Moneda, string> = { UYU: '$', USD: 'US$', EUR: '€', JPY: 'JP¥', CNY: 'CN¥' }
+
+/** An amount with its currency: "$ 1.234.567", "US$ 2.700.000" or "€ 57.049". */
+export const money = (x: number, moneda: Moneda) => `${SIMBOLOS[moneda]} ${fmt(x)}`

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { apiUrl, ESTADOS, sendJson, useApi, type GastoCaso, type GastoEstado, type GastoItem } from '../api.ts'
+import { apiUrl, ESTADOS, MONEDAS, sendJson, useApi, type GastoCaso, type GastoEstado, type GastoItem, type Moneda } from '../api.ts'
 import { INCISOS, TIPOS_CONTRATACION } from '../arce.ts'
 import { money } from '../format.ts'
 
@@ -133,8 +133,7 @@ export default function GastosAdmin() {
                 </label>
                 <label className="field">Moneda
                   <select value={it.moneda} onChange={(e) => setItem(n, { moneda: e.target.value as GastoItem['moneda'] })}>
-                    <option value="UYU">Pesos</option>
-                    <option value="USD">Dólares</option>
+                    {Object.entries(MONEDAS).map(([k, nombre]) => <option key={k} value={k}>{nombre}</option>)}
                   </select>
                 </label>
               </div>
@@ -184,7 +183,7 @@ export default function GastosAdmin() {
                   <strong>{c.titulo}</strong>
                   <div className="muted">
                     {c.fecha} · {c.items?.length ?? 0} ítems
-                    {Object.entries(c.totales.confirmado).map(([m, v]) => ` · ${money(v, m as 'UYU' | 'USD')}`)}
+                    {Object.entries(c.totales.confirmado).map(([m, v]) => ` · ${money(v, m as Moneda)}`)}
                     {!c.publicado && <> · <span className="badge">borrador</span></>}
                   </div>
                 </div>

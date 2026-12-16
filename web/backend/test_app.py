@@ -309,12 +309,20 @@ def test_gastos_validation_and_auth():
         {**CASO, "items": [{**item, "fuente_url": None}]},
         {**CASO, "items": [{**item, "fuente_url": "javascript:x"}]},
         {**CASO, "items": [{**item, "monto": -1}]},
-        {**CASO, "items": [{**item, "moneda": "EUR"}]},
+        {**CASO, "items": [{**item, "moneda": "GBP"}]},
         {**CASO, "items": [{**item, "estado": "inventado"}]},
     ]:
         assert client.post("/api/admin/gastos-recientes", json=bad, auth=ADMIN).status_code == 422, bad
     assert client.post("/api/admin/gastos-recientes", json=CASO).status_code == 401
     assert client.post("/api/admin/gastos-recientes", json=CASO, auth=ADMIN, headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_gastos_currencies_add_up_separately():
+    items = [{**CASO["items"][0], "moneda": m, "monto": n} for n, m in enumerate(["UYU", "USD", "EUR", "JPY", "CNY", "EUR"], 1)]
+    c = client.post("/api/admin/gastos-recientes", json={**CASO, "items": items}, auth=ADMIN)
+    assert c.status_code == 201, c.text
+    assert c.json()["totales"]["confirmado"] == {"UYU": 1, "USD": 2, "EUR": 3 + 6, "JPY": 4, "CNY": 5}
+    assert client.delete(f"/api/admin/gastos-recientes/{c.json()['id']}", auth=ADMIN).status_code == 204
 
 
 def test_gastos_list_has_what_to_filter_by():

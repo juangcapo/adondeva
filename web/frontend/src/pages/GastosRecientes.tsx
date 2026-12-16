@@ -146,7 +146,7 @@ export function GastoCasoPage() {
           </table>
         </div>
         <p className="muted">
-          Los totales suman solo montos con documento, por moneda: pesos y dólares no se convierten entre sí.
+          Los totales suman solo montos con documento, por moneda: las distintas monedas no se convierten entre sí.
         </p>
       </section>
       {c.notas && <section className="card nota"><h2>Cómo lo calculamos</h2><Texto src={c.notas} /></section>}
